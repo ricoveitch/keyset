@@ -33,7 +33,214 @@ func TestBuild_SingleColumnForward(t *testing.T) {
 	})
 }
 
-func TestBuild_MultiColumnForwardNonNull(t *testing.T) {
+func TestBuild_ForwardUniformCombos(t *testing.T) {
+	tests := []struct {
+		name       string
+		cols       []Column
+		vals       []any
+		wantCursor string
+		wantArgs   []any
+	}{
+		// ASC NULLS LAST — tiebreaker C is ASC NULLS FIRST so its advance is a clean ">".
+		{
+			name: "ASC NULLS LAST / all non-null",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "B", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "C", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:       []any{"a", "b", "c"},
+			wantCursor: "((A > $1 OR A IS NULL) OR (A = $1 AND (B > $2 OR B IS NULL)) OR (A = $1 AND B = $2 AND C > $3))",
+			wantArgs:   []any{"a", "b", "c"},
+		},
+		{
+			name: "ASC NULLS LAST / first col null",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "B", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "C", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:       []any{nil, "b", "c"},
+			wantCursor: "((A IS NULL AND (B > $1 OR B IS NULL)) OR (A IS NULL AND B = $1 AND C > $2))",
+			wantArgs:   []any{"b", "c"},
+		},
+		{
+			name: "ASC NULLS LAST / middle col null",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "B", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "C", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:       []any{"a", nil, "c"},
+			wantCursor: "((A > $1 OR A IS NULL) OR (A = $1 AND B IS NULL AND C > $2))",
+			wantArgs:   []any{"a", "c"},
+		},
+		{
+			name: "ASC NULLS LAST / first two cols null",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "B", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "C", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:       []any{nil, nil, "c"},
+			wantCursor: "(A IS NULL AND B IS NULL AND C > $1)",
+			wantArgs:   []any{"c"},
+		},
+
+		// ASC NULLS FIRST — all three columns share the same combo.
+		{
+			name: "ASC NULLS FIRST / all non-null",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:       []any{"a", "b", "c"},
+			wantCursor: "((A > $1) OR (A = $1 AND B > $2) OR (A = $1 AND B = $2 AND C > $3))",
+			wantArgs:   []any{"a", "b", "c"},
+		},
+		{
+			name: "ASC NULLS FIRST / first col null",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:       []any{nil, "b", "c"},
+			wantCursor: "((A IS NOT NULL) OR (A IS NULL AND B > $1) OR (A IS NULL AND B = $1 AND C > $2))",
+			wantArgs:   []any{"b", "c"},
+		},
+		{
+			name: "ASC NULLS FIRST / middle col null",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:       []any{"a", nil, "c"},
+			wantCursor: "((A > $1) OR (A = $1 AND B IS NOT NULL) OR (A = $1 AND B IS NULL AND C > $2))",
+			wantArgs:   []any{"a", "c"},
+		},
+		{
+			name: "ASC NULLS FIRST / first two cols null",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:       []any{nil, nil, "c"},
+			wantCursor: "((A IS NOT NULL) OR (A IS NULL AND B IS NOT NULL) OR (A IS NULL AND B IS NULL AND C > $1))",
+			wantArgs:   []any{"c"},
+		},
+
+		// DESC NULLS LAST — tiebreaker C is DESC NULLS FIRST so its advance is a clean "<".
+		{
+			name: "DESC NULLS LAST / all non-null",
+			cols: []Column{
+				{Name: "A", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "B", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "C", Dir: DirDesc, Nulls: NullsFirst},
+			},
+			vals:       []any{"a", "b", "c"},
+			wantCursor: "((A < $1 OR A IS NULL) OR (A = $1 AND (B < $2 OR B IS NULL)) OR (A = $1 AND B = $2 AND C < $3))",
+			wantArgs:   []any{"a", "b", "c"},
+		},
+		{
+			name: "DESC NULLS LAST / first col null",
+			cols: []Column{
+				{Name: "A", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "B", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "C", Dir: DirDesc, Nulls: NullsFirst},
+			},
+			vals:       []any{nil, "b", "c"},
+			wantCursor: "((A IS NULL AND (B < $1 OR B IS NULL)) OR (A IS NULL AND B = $1 AND C < $2))",
+			wantArgs:   []any{"b", "c"},
+		},
+		{
+			name: "DESC NULLS LAST / middle col null",
+			cols: []Column{
+				{Name: "A", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "B", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "C", Dir: DirDesc, Nulls: NullsFirst},
+			},
+			vals:       []any{"a", nil, "c"},
+			wantCursor: "((A < $1 OR A IS NULL) OR (A = $1 AND B IS NULL AND C < $2))",
+			wantArgs:   []any{"a", "c"},
+		},
+		{
+			name: "DESC NULLS LAST / first two cols null",
+			cols: []Column{
+				{Name: "A", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "B", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "C", Dir: DirDesc, Nulls: NullsFirst},
+			},
+			vals:       []any{nil, nil, "c"},
+			wantCursor: "(A IS NULL AND B IS NULL AND C < $1)",
+			wantArgs:   []any{"c"},
+		},
+
+		// DESC NULLS FIRST — all three columns share the same combo.
+		{
+			name: "DESC NULLS FIRST / all non-null",
+			cols: []Column{
+				{Name: "A", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirDesc, Nulls: NullsFirst},
+			},
+			vals:       []any{"a", "b", "c"},
+			wantCursor: "((A < $1) OR (A = $1 AND B < $2) OR (A = $1 AND B = $2 AND C < $3))",
+			wantArgs:   []any{"a", "b", "c"},
+		},
+		{
+			name: "DESC NULLS FIRST / first col null",
+			cols: []Column{
+				{Name: "A", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirDesc, Nulls: NullsFirst},
+			},
+			vals:       []any{nil, "b", "c"},
+			wantCursor: "((A IS NOT NULL) OR (A IS NULL AND B < $1) OR (A IS NULL AND B = $1 AND C < $2))",
+			wantArgs:   []any{"b", "c"},
+		},
+		{
+			name: "DESC NULLS FIRST / middle col null",
+			cols: []Column{
+				{Name: "A", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirDesc, Nulls: NullsFirst},
+			},
+			vals:       []any{"a", nil, "c"},
+			wantCursor: "((A < $1) OR (A = $1 AND B IS NOT NULL) OR (A = $1 AND B IS NULL AND C < $2))",
+			wantArgs:   []any{"a", "c"},
+		},
+		{
+			name: "DESC NULLS FIRST / first two cols null",
+			cols: []Column{
+				{Name: "A", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirDesc, Nulls: NullsFirst},
+			},
+			vals:       []any{nil, nil, "c"},
+			wantCursor: "((A IS NOT NULL) OR (A IS NULL AND B IS NOT NULL) OR (A IS NULL AND B IS NULL AND C < $1))",
+			wantArgs:   []any{"c"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := NewPaginator(tc.cols, 10)
+			require.NoError(t, err)
+
+			page, err := p.Build(Request{CursorValues: tc.vals, Direction: Forward})
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.wantCursor, page.Cursor)
+			assert.Equal(t, tc.wantArgs, page.Args)
+		})
+	}
+}
+
+func TestBuild_ForwardMixedColumn(t *testing.T) {
 	tests := []struct {
 		name        string
 		cols        []Column
