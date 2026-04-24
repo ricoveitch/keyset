@@ -33,6 +33,86 @@ func TestBuild_SingleColumnForward(t *testing.T) {
 	})
 }
 
+func TestBuild_MultiColumnForwardNonNull(t *testing.T) {
+	tests := []struct {
+		name        string
+		cols        []Column
+		vals        []any
+		wantCursor  string
+		wantArgs    []any
+		wantOrderBy string
+	}{
+		{
+			name: "2 cols ASC NULLS FIRST + ASC NULLS LAST",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirAsc, Nulls: NullsLast},
+			},
+			vals:        []any{"a", "b"},
+			wantCursor:  "((A > $1) OR (A = $1 AND (B > $2 OR B IS NULL)))",
+			wantArgs:    []any{"a", "b"},
+			wantOrderBy: "A ASC NULLS FIRST, B ASC NULLS LAST",
+		},
+		{
+			name: "3 cols mixed direction ASC NULLS LAST + DESC NULLS FIRST + ASC NULLS FIRST",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "B", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:        []any{"a", "b", "c"},
+			wantCursor:  "((A > $1 OR A IS NULL) OR (A = $1 AND B < $2) OR (A = $1 AND B = $2 AND C > $3))",
+			wantArgs:    []any{"a", "b", "c"},
+			wantOrderBy: "A ASC NULLS LAST, B DESC NULLS FIRST, C ASC NULLS FIRST",
+		},
+		{
+			name: "4 cols ASC NULLS FIRST + DESC NULLS LAST + DESC NULLS FIRST + ASC NULLS FIRST",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "C", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "id", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:        []any{"a", "b", "c", 42},
+			wantCursor:  "((A > $1) OR (A = $1 AND (B < $2 OR B IS NULL)) OR (A = $1 AND B = $2 AND C < $3) OR (A = $1 AND B = $2 AND C = $3 AND id > $4))",
+			wantArgs:    []any{"a", "b", "c", 42},
+			wantOrderBy: "A ASC NULLS FIRST, B DESC NULLS LAST, C DESC NULLS FIRST, id ASC NULLS FIRST",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := NewPaginator(tc.cols, 10)
+			require.NoError(t, err)
+
+			page, err := p.Build(Request{CursorValues: tc.vals, Direction: Forward})
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.wantCursor, page.Cursor)
+			assert.Equal(t, tc.wantArgs, page.Args)
+			assert.Equal(t, tc.wantOrderBy, page.OrderBy)
+			assert.Equal(t, 10, page.Limit)
+		})
+	}
+}
+
+func TestBuild_MultiColumnForward_FirstPage(t *testing.T) {
+	p, err := NewPaginator([]Column{
+		{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+		{Name: "B", Dir: DirDesc, Nulls: NullsFirst},
+		{Name: "id", Dir: DirAsc, Nulls: NullsFirst},
+	}, 5)
+	require.NoError(t, err)
+
+	page, err := p.Build(Request{Direction: Forward})
+	require.NoError(t, err)
+
+	assert.Equal(t, "", page.Cursor)
+	assert.Empty(t, page.Args)
+	assert.Equal(t, "A ASC NULLS LAST, B DESC NULLS FIRST, id ASC NULLS FIRST", page.OrderBy)
+	assert.Equal(t, 5, page.Limit)
+}
+
 func TestNewPaginator_Validation(t *testing.T) {
 	validCol := Column{Name: "id", Dir: DirAsc, Nulls: NullsLast}
 

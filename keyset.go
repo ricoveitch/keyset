@@ -176,99 +176,81 @@ func buildOrderBy(cols []Column) string {
 //
 // It implements the tuple-comparison logic from page-combos.md. Each "row" in the
 // OR chain corresponds to one prefix of the sort key being equal, with the next
-// column advancing.
+// column advancing. Each non-null cursor value is assigned exactly one placeholder
+// and reused across all branches that reference it.
 func buildPredicate(cols []Column, vals []any, offset int) (string, []any) {
-	type branch struct {
-		sql   string
-		hasOR bool // true when the branch contains OR (needs parens when joined with siblings)
+	// Pre-assign one placeholder per non-null value; nil values get "".
+	placeholders := make([]string, len(vals))
+	args := make([]any, 0)
+	argIdx := offset + 1
+
+	for i, v := range vals {
+		if v != nil {
+			placeholders[i] = fmt.Sprintf("$%d", argIdx)
+
+			args = append(args, v)
+			argIdx++
+		}
 	}
 
-	args := make([]any, 0)
-	branches := make([]branch, 0)
-
-	argIdx := offset + 1
+	var branches []string
 
 	for i := range cols {
 		var parts []string
 
 		// Equality conditions for cols[0..i-1].
 		for j := range i {
-			col := cols[j]
-			val := vals[j]
-
-			if val == nil {
-				parts = append(parts, col.Name+" IS NULL")
+			if vals[j] == nil {
+				parts = append(parts, cols[j].Name+" IS NULL")
 			} else {
-				parts = append(parts, fmt.Sprintf("%s = $%d", col.Name, argIdx))
-				args = append(args, val)
-				argIdx++
+				parts = append(parts, cols[j].Name+" = "+placeholders[j])
 			}
 		}
 
 		// Advance condition for column i.
-		col := cols[i]
-		val := vals[i]
+		advance := ""
 
-		advance, advHasOR := advanceCond(col, val, argIdx)
-		if val != nil {
-			args = append(args, val)
-			argIdx++
+		var advHasOR bool
+
+		if vals[i] == nil {
+			advance = advanceCondNull(cols[i])
+		} else {
+			advance, advHasOR = advanceCondNonNull(cols[i], placeholders[i])
 		}
 
 		if advance == "" {
 			continue
 		}
 
-		parts = append(parts, advance)
-		sql := strings.Join(parts, " AND ")
-		branchHasOR := len(parts) == 1 && advHasOR // multi-part branches use AND; no OR unless single-part advance has one
+		// When advance contains OR and sits alongside equality parts, wrap it so
+		// the OR doesn't leak across the AND.
+		// e.g. parts=["A = $1"], advance="B > $2 OR B IS NULL"
+		// 		=> "(A = $1 AND (B > $2 OR B IS NULL))"
+		advPart := advance
+		if advHasOR && len(parts) > 0 {
+			advPart = "(" + advance + ")"
+		}
 
-		branches = append(branches, branch{sql: sql, hasOR: branchHasOR})
+		parts = append(parts, advPart)
+		branches = append(branches, strings.Join(parts, " AND "))
 	}
 
-	if len(branches) == 0 {
+	switch len(branches) {
+	case 0:
 		return "", args
-	}
-
-	// Single branch: wrap once and done.
-	if len(branches) == 1 {
-		b := branches[0]
-		if b.hasOR {
-			return "(" + b.sql + ")", args
+	case 1:
+		return "(" + branches[0] + ")", args
+	default:
+		wrapped := make([]string, len(branches))
+		for i, b := range branches {
+			wrapped[i] = "(" + b + ")"
 		}
 
-		return "(" + b.sql + ")", args
+		return "(" + strings.Join(wrapped, " OR ") + ")", args
 	}
-
-	// Multiple branches: each branch that contains OR needs its own parens so
-	// it doesn't bleed into adjacent top-level OR terms.
-	parts := make([]string, len(branches))
-	for i, b := range branches {
-		if b.hasOR {
-			parts[i] = "(" + b.sql + ")"
-		} else {
-			parts[i] = b.sql
-		}
-	}
-
-	return "(" + strings.Join(parts, " OR ") + ")", args
 }
 
-// advanceCond returns the SQL advance expression for one column and whether it contains OR.
-// Returns ("", false) when no rows can sort past val under the given direction/nulls combo.
-// When val is non-nil, the caller must append val to args right after calling this.
-func advanceCond(col Column, val any, argIdx int) (string, bool) {
-	if val == nil {
-		s := advanceCondNull(col)
-
-		return s, false
-	}
-
-	return advanceCondNonNull(col, argIdx)
-}
-
-func advanceCondNonNull(col Column, argIdx int) (string, bool) {
-	p := fmt.Sprintf("$%d", argIdx)
+func advanceCondNonNull(col Column, p string) (string, bool) {
 	if col.Dir == DirAsc && col.Nulls == NullsLast {
 		return fmt.Sprintf("%s > %s OR %s IS NULL", col.Name, p, col.Name), true
 	}
