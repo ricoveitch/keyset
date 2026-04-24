@@ -1,0 +1,16 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - wsl_v5
+    - nlreturn
+    - modernize
+formatters:
+  enable:
+    - gofmt
