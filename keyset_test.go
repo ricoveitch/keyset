@@ -453,6 +453,89 @@ func TestBuild_Backward(t *testing.T) {
 	}
 }
 
+func TestBuild_ArgOffset(t *testing.T) {
+	tests := []struct {
+		name       string
+		cols       []Column
+		vals       []any
+		offset     int
+		wantCursor string
+	}{
+		// Single column — offset shifts the single placeholder.
+		{
+			name:       "single col / offset 0",
+			cols:       []Column{{Name: "A", Dir: DirAsc, Nulls: NullsFirst}},
+			vals:       []any{"a"},
+			offset:     0,
+			wantCursor: "(A > $1)",
+		},
+		{
+			name:       "single col / offset 1",
+			cols:       []Column{{Name: "A", Dir: DirAsc, Nulls: NullsFirst}},
+			vals:       []any{"a"},
+			offset:     1,
+			wantCursor: "(A > $2)",
+		},
+		{
+			name:       "single col / offset 5",
+			cols:       []Column{{Name: "A", Dir: DirAsc, Nulls: NullsFirst}},
+			vals:       []any{"a"},
+			offset:     5,
+			wantCursor: "(A > $6)",
+		},
+
+		// Multi-column — all placeholders shift uniformly; reuse across branches stays correct.
+		{
+			name: "multi col / offset 0",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "B", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:       []any{"a", "b"},
+			offset:     0,
+			wantCursor: "((A > $1 OR A IS NULL) OR (A = $1 AND B > $2))",
+		},
+		{
+			name: "multi col / offset 1",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "B", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:       []any{"a", "b"},
+			offset:     1,
+			wantCursor: "((A > $2 OR A IS NULL) OR (A = $2 AND B > $3))",
+		},
+		{
+			name: "multi col / offset 5",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "B", Dir: DirAsc, Nulls: NullsFirst},
+			},
+			vals:       []any{"a", "b"},
+			offset:     5,
+			wantCursor: "((A > $6 OR A IS NULL) OR (A = $6 AND B > $7))",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := NewPaginator(tc.cols, 10)
+			require.NoError(t, err)
+
+			page, err := p.Build(Request{
+				CursorValues: tc.vals,
+				Direction:    Forward,
+				ArgOffset:    tc.offset,
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.wantCursor, page.Cursor)
+			// Args are independent of offset, same values regardless of placeholder numbering.
+			assert.Equal(t, tc.vals, page.Args)
+		})
+	}
+}
+
 func TestNewPaginator_Validation(t *testing.T) {
 	validCol := Column{Name: "id", Dir: DirAsc, Nulls: NullsLast}
 
