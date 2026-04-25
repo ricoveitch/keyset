@@ -320,6 +320,139 @@ func TestBuild_MultiColumnForward_FirstPage(t *testing.T) {
 	assert.Equal(t, 5, page.Limit)
 }
 
+func TestBuild_Backward(t *testing.T) {
+	tests := []struct {
+		name        string
+		cols        []Column
+		vals        []any
+		wantCursor  string
+		wantArgs    []any
+		wantOrderBy string
+	}{
+		// Declared ASC NULLS LAST → flips to DESC NULLS FIRST.
+		// All three columns declared ASC NULLS LAST so all flip to DESC NULLS FIRST (clean advance).
+		{
+			name: "ASC NULLS LAST / non-null",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "B", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "C", Dir: DirAsc, Nulls: NullsLast},
+			},
+			vals:        []any{"a", "b", "c"},
+			wantCursor:  "((A < $1) OR (A = $1 AND B < $2) OR (A = $1 AND B = $2 AND C < $3))",
+			wantArgs:    []any{"a", "b", "c"},
+			wantOrderBy: "A DESC NULLS FIRST, B DESC NULLS FIRST, C DESC NULLS FIRST",
+		},
+		{
+			name: "ASC NULLS LAST / null-leading",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "B", Dir: DirAsc, Nulls: NullsLast},
+				{Name: "C", Dir: DirAsc, Nulls: NullsLast},
+			},
+			vals:        []any{nil, "b", "c"},
+			wantCursor:  "((A IS NOT NULL) OR (A IS NULL AND B < $1) OR (A IS NULL AND B = $1 AND C < $2))",
+			wantArgs:    []any{"b", "c"},
+			wantOrderBy: "A DESC NULLS FIRST, B DESC NULLS FIRST, C DESC NULLS FIRST",
+		},
+
+		// Declared ASC NULLS FIRST → A,B flip to DESC NULLS LAST (OR IS NULL advance),
+		// C declared ASC NULLS LAST so it flips to DESC NULLS FIRST (clean advance).
+		{
+			name: "ASC NULLS FIRST / non-null",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirAsc, Nulls: NullsLast},
+			},
+			vals:        []any{"a", "b", "c"},
+			wantCursor:  "((A < $1 OR A IS NULL) OR (A = $1 AND (B < $2 OR B IS NULL)) OR (A = $1 AND B = $2 AND C < $3))",
+			wantArgs:    []any{"a", "b", "c"},
+			wantOrderBy: "A DESC NULLS LAST, B DESC NULLS LAST, C DESC NULLS FIRST",
+		},
+		{
+			name: "ASC NULLS FIRST / null-leading",
+			cols: []Column{
+				{Name: "A", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirAsc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirAsc, Nulls: NullsLast},
+			},
+			vals:        []any{nil, "b", "c"},
+			wantCursor:  "((A IS NULL AND (B < $1 OR B IS NULL)) OR (A IS NULL AND B = $1 AND C < $2))",
+			wantArgs:    []any{"b", "c"},
+			wantOrderBy: "A DESC NULLS LAST, B DESC NULLS LAST, C DESC NULLS FIRST",
+		},
+
+		// Declared DESC NULLS LAST → flips to ASC NULLS FIRST.
+		// All three columns declared DESC NULLS LAST so all flip to ASC NULLS FIRST (clean advance).
+		{
+			name: "DESC NULLS LAST / non-null",
+			cols: []Column{
+				{Name: "A", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "B", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "C", Dir: DirDesc, Nulls: NullsLast},
+			},
+			vals:        []any{"a", "b", "c"},
+			wantCursor:  "((A > $1) OR (A = $1 AND B > $2) OR (A = $1 AND B = $2 AND C > $3))",
+			wantArgs:    []any{"a", "b", "c"},
+			wantOrderBy: "A ASC NULLS FIRST, B ASC NULLS FIRST, C ASC NULLS FIRST",
+		},
+		{
+			name: "DESC NULLS LAST / null-leading",
+			cols: []Column{
+				{Name: "A", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "B", Dir: DirDesc, Nulls: NullsLast},
+				{Name: "C", Dir: DirDesc, Nulls: NullsLast},
+			},
+			vals:        []any{nil, "b", "c"},
+			wantCursor:  "((A IS NOT NULL) OR (A IS NULL AND B > $1) OR (A IS NULL AND B = $1 AND C > $2))",
+			wantArgs:    []any{"b", "c"},
+			wantOrderBy: "A ASC NULLS FIRST, B ASC NULLS FIRST, C ASC NULLS FIRST",
+		},
+
+		// Declared DESC NULLS FIRST → A,B flip to ASC NULLS LAST (OR IS NULL advance),
+		// C declared DESC NULLS LAST so it flips to ASC NULLS FIRST (clean advance).
+		{
+			name: "DESC NULLS FIRST / non-null",
+			cols: []Column{
+				{Name: "A", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirDesc, Nulls: NullsLast},
+			},
+			vals:        []any{"a", "b", "c"},
+			wantCursor:  "((A > $1 OR A IS NULL) OR (A = $1 AND (B > $2 OR B IS NULL)) OR (A = $1 AND B = $2 AND C > $3))",
+			wantArgs:    []any{"a", "b", "c"},
+			wantOrderBy: "A ASC NULLS LAST, B ASC NULLS LAST, C ASC NULLS FIRST",
+		},
+		{
+			name: "DESC NULLS FIRST / null-leading",
+			cols: []Column{
+				{Name: "A", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "B", Dir: DirDesc, Nulls: NullsFirst},
+				{Name: "C", Dir: DirDesc, Nulls: NullsLast},
+			},
+			vals:        []any{nil, "b", "c"},
+			wantCursor:  "((A IS NULL AND (B > $1 OR B IS NULL)) OR (A IS NULL AND B = $1 AND C > $2))",
+			wantArgs:    []any{"b", "c"},
+			wantOrderBy: "A ASC NULLS LAST, B ASC NULLS LAST, C ASC NULLS FIRST",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := NewPaginator(tc.cols, 10)
+			require.NoError(t, err)
+
+			page, err := p.Build(Request{CursorValues: tc.vals, Direction: Backward})
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.wantCursor, page.Cursor)
+			assert.Equal(t, tc.wantArgs, page.Args)
+			assert.Equal(t, tc.wantOrderBy, page.OrderBy)
+		})
+	}
+}
+
 func TestNewPaginator_Validation(t *testing.T) {
 	validCol := Column{Name: "id", Dir: DirAsc, Nulls: NullsLast}
 
