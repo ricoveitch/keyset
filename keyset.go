@@ -44,7 +44,13 @@ const (
 
 // Column is a single sort key in the paginator's spec.
 type Column struct {
-	Name  string // raw SQL expression, emitted verbatim
+	// Name is treated as a raw SQL expression and emitted verbatim in both the
+	// predicate and ORDER BY. A bare column name (e.g. "created_at") is the
+	// common case. Expressions are supported (e.g. "LOWER(name)",
+	// "t.created_at", "coalesce(score, 0)") but the caller is responsible for
+	// ensuring the expression is deterministic, produces a stable total order,
+	// and is safe to embed without quoting. Validated only for non-emptiness.
+	Name  string
 	Dir   Direction
 	Nulls NullsPosition
 }

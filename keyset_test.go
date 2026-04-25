@@ -536,6 +536,59 @@ func TestBuild_ArgOffset(t *testing.T) {
 	}
 }
 
+func TestBuild_ExpressionColumns(t *testing.T) {
+	tests := []struct {
+		name        string
+		colName     string
+		val         any
+		wantCursor  string
+		wantOrderBy string
+	}{
+		{
+			name:        "function call",
+			colName:     "LOWER(name)",
+			val:         "alice",
+			wantCursor:  "(LOWER(name) > $1 OR LOWER(name) IS NULL)",
+			wantOrderBy: "LOWER(name) ASC NULLS LAST",
+		},
+		{
+			name:        "qualified identifier",
+			colName:     "t.created_at",
+			val:         "2024-01-01",
+			wantCursor:  "(t.created_at > $1 OR t.created_at IS NULL)",
+			wantOrderBy: "t.created_at ASC NULLS LAST",
+		},
+		{
+			name:        "quoted identifier",
+			colName:     `"CamelCase"`,
+			val:         42,
+			wantCursor:  `("CamelCase" > $1 OR "CamelCase" IS NULL)`,
+			wantOrderBy: `"CamelCase" ASC NULLS LAST`,
+		},
+		{
+			name:        "coalesce expression",
+			colName:     "coalesce(nickname, name)",
+			val:         "bob",
+			wantCursor:  "(coalesce(nickname, name) > $1 OR coalesce(nickname, name) IS NULL)",
+			wantOrderBy: "coalesce(nickname, name) ASC NULLS LAST",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := NewPaginator([]Column{{Name: tc.colName, Dir: DirAsc, Nulls: NullsLast}}, 10)
+			require.NoError(t, err)
+
+			page, err := p.Build(Request{CursorValues: []any{tc.val}, Direction: Forward})
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.wantCursor, page.Cursor)
+			assert.Equal(t, tc.wantOrderBy, page.OrderBy)
+			assert.Equal(t, []any{tc.val}, page.Args)
+		})
+	}
+}
+
 func TestNewPaginator_Validation(t *testing.T) {
 	validCol := Column{Name: "id", Dir: DirAsc, Nulls: NullsLast}
 
