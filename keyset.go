@@ -7,13 +7,13 @@ import (
 )
 
 var (
-	ErrEmptyColumns    = errors.New("keyset: columns must not be empty")
-	ErrEmptyColumnName = errors.New("keyset: column name must not be empty")
-	ErrInvalidDir      = errors.New("keyset: invalid Direction value")
-	ErrInvalidNulls    = errors.New("keyset: invalid NullsPosition value")
-	ErrInvalidPageDir  = errors.New("keyset: invalid PageDirection value")
-	ErrArityMismatch   = errors.New("keyset: cursor values length must match columns length")
-	ErrNegativeOffset  = errors.New("keyset: ArgOffset must not be negative")
+	ErrEmptyColumns         = errors.New("keyset: columns must not be empty")
+	ErrEmptyColumnName      = errors.New("keyset: column name must not be empty")
+	ErrInvalidDir           = errors.New("keyset: invalid Direction value")
+	ErrInvalidNulls         = errors.New("keyset: invalid NullsPosition value")
+	ErrInvalidPageDir       = errors.New("keyset: invalid PageDirection value")
+	ErrArityMismatch        = errors.New("keyset: cursor values length must match columns length")
+	ErrEmptyPlaceholderFunc = errors.New("keyset: invalid placeholder func")
 )
 
 // Direction is the sort direction for a column.
@@ -53,16 +53,41 @@ type Column struct {
 	Nulls NullsPosition
 }
 
+type Placeholder interface {
+	// Next returns the next bind parameter placeholder. Called once for each PageArgs.CursorValues in order.
+	Next() string
+}
+
+// PlaceholderPostgres represents a positional parameter placeholder for postgres
+type PlaceholderPostgres struct {
+	pos int
+}
+
+func NewPostgresPlaceholder(argOffset int) *PlaceholderPostgres {
+	return &PlaceholderPostgres{pos: argOffset}
+}
+
+func (p *PlaceholderPostgres) Next() string {
+	p.pos++
+
+	return fmt.Sprintf("$%d", p.pos)
+}
+
+type Config struct {
+	Columns     []Column
+	Placeholder Placeholder
+}
+
 // Paginator holds the immutable sort spec. Safe for concurrent Build calls.
 type Paginator struct {
-	columns []Column
+	columns     []Column
+	placeholder Placeholder
 }
 
 // PageArgs carries the per-call inputs to Build.
 type PageArgs struct {
 	CursorValues []any // nil/empty => first page; nil entry => SQL NULL
 	Direction    PageDirection
-	ArgOffset    int // placeholders already consumed upstream
 }
 
 // Page is the output of Build.
@@ -73,13 +98,17 @@ type Page struct {
 }
 
 // NewPaginator constructs and validates a Paginator. Use this when the same
-// sort spec is reused across many PageArgss so validation runs once.
-func NewPaginator(cols []Column) (*Paginator, error) {
-	if err := validateColumns(cols); err != nil {
+// sort spec is reused across many PageArgs so validation runs once.
+func NewPaginator(args Config) (*Paginator, error) {
+	if err := validateColumns(args.Columns); err != nil {
 		return nil, err
 	}
 
-	return &Paginator{columns: cols}, nil
+	if args.Placeholder == nil {
+		return nil, ErrEmptyPlaceholderFunc
+	}
+
+	return &Paginator{columns: args.Columns, placeholder: args.Placeholder}, nil
 }
 
 func validateColumns(cols []Column) error {
@@ -107,8 +136,8 @@ func validateColumns(cols []Column) error {
 // Build is the one-shot equivalent of NewPaginator(cols).Build(r). Use this
 // when columns are derived per PageArgs (e.g. a client-driven sort param) and
 // there's no Paginator to reuse.
-func Build(cols []Column, pa PageArgs) (Page, error) {
-	p, err := NewPaginator(cols)
+func Build(c Config, pa PageArgs) (Page, error) {
+	p, err := NewPaginator(c)
 	if err != nil {
 		return Page{}, err
 	}
@@ -120,10 +149,6 @@ func Build(cols []Column, pa PageArgs) (Page, error) {
 func (p *Paginator) Build(pa PageArgs) (Page, error) {
 	if pa.Direction != Forward && pa.Direction != Backward {
 		return Page{}, ErrInvalidPageDir
-	}
-
-	if pa.ArgOffset < 0 {
-		return Page{}, ErrNegativeOffset
 	}
 
 	if len(pa.CursorValues) != 0 && len(pa.CursorValues) != len(p.columns) {
@@ -138,7 +163,7 @@ func (p *Paginator) Build(pa PageArgs) (Page, error) {
 		return page, nil
 	}
 
-	predicate, args := buildPredicate(effectiveCols, pa.CursorValues, pa.ArgOffset)
+	predicate, args := buildPredicate(effectiveCols, pa.CursorValues, p.placeholder)
 	page.Cursor = predicate
 	page.Args = args
 
@@ -190,22 +215,19 @@ func buildOrderBy(cols []Column) string {
 
 // buildPredicate generates the parenthesized WHERE predicate for keyset pagination.
 //
-// It implements the tuple-comparison logic from page-combos.md. Each "row" in the
-// OR chain corresponds to one prefix of the sort key being equal, with the next
-// column advancing. Each non-null cursor value is assigned exactly one placeholder
+// Each "row" in the OR chain corresponds to one prefix of the sort key being equal,
+// with the next column advancing. Each non-null cursor value is assigned exactly one placeholder
 // and reused across all branches that reference it.
-func buildPredicate(cols []Column, vals []any, offset int) (string, []any) {
+func buildPredicate(cols []Column, vals []any, ph Placeholder) (string, []any) {
 	// Pre-assign one placeholder per non-null value; nil values get "".
 	placeholders := make([]string, len(vals))
 	args := make([]any, 0)
-	argIdx := offset + 1
 
 	for i, v := range vals {
 		if v != nil {
-			placeholders[i] = fmt.Sprintf("$%d", argIdx)
+			placeholders[i] = ph.Next()
 
 			args = append(args, v)
-			argIdx++
 		}
 	}
 

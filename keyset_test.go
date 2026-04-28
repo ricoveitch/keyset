@@ -8,7 +8,10 @@ import (
 )
 
 func TestBuild_SingleColumnForward(t *testing.T) {
-	p, err := NewPaginator([]Column{{Name: "A", Dir: DirAsc, Nulls: NullsLast}})
+	p, err := NewPaginator(Config{
+		Columns:     []Column{{Name: "A", Dir: DirAsc, Nulls: NullsLast}},
+		Placeholder: NewPostgresPlaceholder(0),
+	})
 	require.NoError(t, err)
 
 	t.Run("first page", func(t *testing.T) {
@@ -226,7 +229,7 @@ func TestBuild_ForwardUniformCombos(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := NewPaginator(tc.cols)
+			p, err := NewPaginator(Config{Columns: tc.cols, Placeholder: NewPostgresPlaceholder(0)})
 			require.NoError(t, err)
 
 			page, err := p.Build(PageArgs{CursorValues: tc.vals, Direction: Forward})
@@ -287,7 +290,7 @@ func TestBuild_ForwardMixedColumn(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := NewPaginator(tc.cols)
+			p, err := NewPaginator(Config{Columns: tc.cols, Placeholder: NewPostgresPlaceholder(0)})
 			require.NoError(t, err)
 
 			page, err := p.Build(PageArgs{CursorValues: tc.vals, Direction: Forward})
@@ -301,10 +304,13 @@ func TestBuild_ForwardMixedColumn(t *testing.T) {
 }
 
 func TestBuild_MultiColumnForward_FirstPage(t *testing.T) {
-	p, err := NewPaginator([]Column{
-		{Name: "A", Dir: DirAsc, Nulls: NullsLast},
-		{Name: "B", Dir: DirDesc, Nulls: NullsFirst},
-		{Name: "id", Dir: DirAsc, Nulls: NullsFirst},
+	p, err := NewPaginator(Config{
+		Columns: []Column{
+			{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+			{Name: "B", Dir: DirDesc, Nulls: NullsFirst},
+			{Name: "id", Dir: DirAsc, Nulls: NullsFirst},
+		},
+		Placeholder: NewPostgresPlaceholder(0),
 	})
 	require.NoError(t, err)
 
@@ -436,7 +442,7 @@ func TestBuild_Backward(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := NewPaginator(tc.cols)
+			p, err := NewPaginator(Config{Columns: tc.cols, Placeholder: NewPostgresPlaceholder(0)})
 			require.NoError(t, err)
 
 			page, err := p.Build(PageArgs{CursorValues: tc.vals, Direction: Backward})
@@ -515,13 +521,15 @@ func TestBuild_ArgOffset(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := NewPaginator(tc.cols)
+			p, err := NewPaginator(Config{
+				Columns:     tc.cols,
+				Placeholder: NewPostgresPlaceholder(tc.offset),
+			})
 			require.NoError(t, err)
 
 			page, err := p.Build(PageArgs{
 				CursorValues: tc.vals,
 				Direction:    Forward,
-				ArgOffset:    tc.offset,
 			})
 			require.NoError(t, err)
 
@@ -573,7 +581,10 @@ func TestBuild_ExpressionColumns(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			page, err := Build(
-				[]Column{{Name: tc.colName, Dir: DirAsc, Nulls: NullsLast}},
+				Config{
+					Columns:     []Column{{Name: tc.colName, Dir: DirAsc, Nulls: NullsLast}},
+					Placeholder: NewPostgresPlaceholder(0),
+				},
 				PageArgs{CursorValues: []any{tc.val}, Direction: Forward},
 			)
 			require.NoError(t, err)
@@ -602,7 +613,11 @@ func TestNewPaginator_Validation(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := NewPaginator(tc.cols)
+			cfg := Config{Columns: tc.cols}
+			if tc.wantErr == nil {
+				cfg.Placeholder = NewPostgresPlaceholder(0)
+			}
+			_, err := NewPaginator(cfg)
 			if tc.wantErr != nil {
 				assert.ErrorIs(t, err, tc.wantErr)
 			} else {
@@ -612,9 +627,17 @@ func TestNewPaginator_Validation(t *testing.T) {
 	}
 }
 
+func TestNewPaginator_NilPlaceholder(t *testing.T) {
+	_, err := NewPaginator(Config{
+		Columns: []Column{{Name: "id", Dir: DirAsc, Nulls: NullsLast}},
+	})
+	assert.ErrorIs(t, err, ErrEmptyPlaceholderFunc)
+}
+
 func TestBuild_Validation(t *testing.T) {
-	p, err := NewPaginator([]Column{
-		{Name: "A", Dir: DirAsc, Nulls: NullsLast},
+	p, err := NewPaginator(Config{
+		Columns:     []Column{{Name: "A", Dir: DirAsc, Nulls: NullsLast}},
+		Placeholder: NewPostgresPlaceholder(0),
 	})
 	require.NoError(t, err)
 
@@ -624,7 +647,6 @@ func TestBuild_Validation(t *testing.T) {
 		wantErr error
 	}{
 		{"invalid direction", PageArgs{Direction: 0}, ErrInvalidPageDir},
-		{"negative offset", PageArgs{Direction: Forward, ArgOffset: -1}, ErrNegativeOffset},
 		{"arity mismatch", PageArgs{Direction: Forward, CursorValues: []any{"a", "b"}}, ErrArityMismatch},
 	}
 
