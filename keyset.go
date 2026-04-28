@@ -6,16 +6,14 @@ import (
 	"strings"
 )
 
-// Sentinel errors returned by NewPaginator and Build.
 var (
-	ErrEmptyColumns     = errors.New("keyset: columns must not be empty")
-	ErrEmptyColumnName  = errors.New("keyset: column name must not be empty")
-	ErrInvalidDir       = errors.New("keyset: invalid Direction value")
-	ErrInvalidNulls     = errors.New("keyset: invalid NullsPosition value")
-	ErrInvalidPageDir   = errors.New("keyset: invalid PageDirection value")
-	ErrNonPositiveLimit = errors.New("keyset: limit must be positive")
-	ErrArityMismatch    = errors.New("keyset: cursor values length must match columns length")
-	ErrNegativeOffset   = errors.New("keyset: ArgOffset must not be negative")
+	ErrEmptyColumns    = errors.New("keyset: columns must not be empty")
+	ErrEmptyColumnName = errors.New("keyset: column name must not be empty")
+	ErrInvalidDir      = errors.New("keyset: invalid Direction value")
+	ErrInvalidNulls    = errors.New("keyset: invalid NullsPosition value")
+	ErrInvalidPageDir  = errors.New("keyset: invalid PageDirection value")
+	ErrArityMismatch   = errors.New("keyset: cursor values length must match columns length")
+	ErrNegativeOffset  = errors.New("keyset: ArgOffset must not be negative")
 )
 
 // Direction is the sort direction for a column.
@@ -55,14 +53,13 @@ type Column struct {
 	Nulls NullsPosition
 }
 
-// Paginator holds the immutable sort spec and page size. Safe for concurrent Build calls.
+// Paginator holds the immutable sort spec. Safe for concurrent Build calls.
 type Paginator struct {
 	columns []Column
-	limit   int
 }
 
-// Request carries the per-call inputs to Build.
-type Request struct {
+// PageArgs carries the per-call inputs to Build.
+type PageArgs struct {
 	CursorValues []any // nil/empty => first page; nil entry => SQL NULL
 	Direction    PageDirection
 	ArgOffset    int // placeholders already consumed upstream
@@ -73,62 +70,75 @@ type Page struct {
 	Cursor  string // parenthesized WHERE predicate, no WHERE keyword; "" on first page
 	Args    []any
 	OrderBy string // ORDER BY clause body, no ORDER BY keyword
-	Limit   int
 }
 
-// NewPaginator constructs and validates a Paginator.
-func NewPaginator(cols []Column, limit int) (*Paginator, error) {
+// NewPaginator constructs and validates a Paginator. Use this when the same
+// sort spec is reused across many PageArgss so validation runs once.
+func NewPaginator(cols []Column) (*Paginator, error) {
+	if err := validateColumns(cols); err != nil {
+		return nil, err
+	}
+
+	return &Paginator{columns: cols}, nil
+}
+
+func validateColumns(cols []Column) error {
 	if len(cols) == 0 {
-		return nil, ErrEmptyColumns
+		return ErrEmptyColumns
 	}
 
 	for _, c := range cols {
 		if c.Name == "" {
-			return nil, ErrEmptyColumnName
+			return ErrEmptyColumnName
 		}
 
 		if c.Dir != DirAsc && c.Dir != DirDesc {
-			return nil, ErrInvalidDir
+			return ErrInvalidDir
 		}
 
 		if c.Nulls != NullsFirst && c.Nulls != NullsLast {
-			return nil, ErrInvalidNulls
+			return ErrInvalidNulls
 		}
 	}
 
-	if limit <= 0 {
-		return nil, ErrNonPositiveLimit
-	}
-
-	return &Paginator{columns: cols, limit: limit}, nil
+	return nil
 }
 
-// Build translates a Request into a Page using the paginator's sort spec.
-func (p *Paginator) Build(r Request) (Page, error) {
-	if r.Direction != Forward && r.Direction != Backward {
+// Build is the one-shot equivalent of NewPaginator(cols).Build(r). Use this
+// when columns are derived per PageArgs (e.g. a client-driven sort param) and
+// there's no Paginator to reuse.
+func Build(cols []Column, pa PageArgs) (Page, error) {
+	p, err := NewPaginator(cols)
+	if err != nil {
+		return Page{}, err
+	}
+
+	return p.Build(pa)
+}
+
+// Build translates a PageArgs into a Page using the paginator's sort spec.
+func (p *Paginator) Build(pa PageArgs) (Page, error) {
+	if pa.Direction != Forward && pa.Direction != Backward {
 		return Page{}, ErrInvalidPageDir
 	}
 
-	if r.ArgOffset < 0 {
+	if pa.ArgOffset < 0 {
 		return Page{}, ErrNegativeOffset
 	}
 
-	if len(r.CursorValues) != 0 && len(r.CursorValues) != len(p.columns) {
-		return Page{}, fmt.Errorf("%w: got %d, want %d", ErrArityMismatch, len(r.CursorValues), len(p.columns))
+	if len(pa.CursorValues) != 0 && len(pa.CursorValues) != len(p.columns) {
+		return Page{}, fmt.Errorf("%w: got %d, want %d", ErrArityMismatch, len(pa.CursorValues), len(p.columns))
 	}
 
-	effectiveCols := effectiveColumns(p.columns, r.Direction)
+	effectiveCols := effectiveColumns(p.columns, pa.Direction)
 
-	page := Page{
-		OrderBy: buildOrderBy(effectiveCols),
-		Limit:   p.limit,
-	}
+	page := Page{OrderBy: buildOrderBy(effectiveCols)}
 
-	if len(r.CursorValues) == 0 {
+	if len(pa.CursorValues) == 0 {
 		return page, nil
 	}
 
-	predicate, args := buildPredicate(effectiveCols, r.CursorValues, r.ArgOffset)
+	predicate, args := buildPredicate(effectiveCols, pa.CursorValues, pa.ArgOffset)
 	page.Cursor = predicate
 	page.Args = args
 

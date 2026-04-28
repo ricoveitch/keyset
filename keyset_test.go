@@ -8,20 +8,19 @@ import (
 )
 
 func TestBuild_SingleColumnForward(t *testing.T) {
-	p, err := NewPaginator([]Column{{Name: "A", Dir: DirAsc, Nulls: NullsLast}}, 10)
+	p, err := NewPaginator([]Column{{Name: "A", Dir: DirAsc, Nulls: NullsLast}})
 	require.NoError(t, err)
 
 	t.Run("first page", func(t *testing.T) {
-		page, err := p.Build(Request{Direction: Forward})
+		page, err := p.Build(PageArgs{Direction: Forward})
 		require.NoError(t, err)
 		assert.Equal(t, "", page.Cursor)
 		assert.Empty(t, page.Args)
 		assert.Equal(t, "A ASC NULLS LAST", page.OrderBy)
-		assert.Equal(t, 10, page.Limit)
 	})
 
 	t.Run("non-null cursor value", func(t *testing.T) {
-		page, err := p.Build(Request{
+		page, err := p.Build(PageArgs{
 			CursorValues: []any{"foo"},
 			Direction:    Forward,
 		})
@@ -29,7 +28,6 @@ func TestBuild_SingleColumnForward(t *testing.T) {
 		assert.Equal(t, "(A > $1 OR A IS NULL)", page.Cursor)
 		assert.Equal(t, []any{"foo"}, page.Args)
 		assert.Equal(t, "A ASC NULLS LAST", page.OrderBy)
-		assert.Equal(t, 10, page.Limit)
 	})
 }
 
@@ -228,10 +226,10 @@ func TestBuild_ForwardUniformCombos(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := NewPaginator(tc.cols, 10)
+			p, err := NewPaginator(tc.cols)
 			require.NoError(t, err)
 
-			page, err := p.Build(Request{CursorValues: tc.vals, Direction: Forward})
+			page, err := p.Build(PageArgs{CursorValues: tc.vals, Direction: Forward})
 			require.NoError(t, err)
 
 			assert.Equal(t, tc.wantCursor, page.Cursor)
@@ -289,16 +287,15 @@ func TestBuild_ForwardMixedColumn(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := NewPaginator(tc.cols, 10)
+			p, err := NewPaginator(tc.cols)
 			require.NoError(t, err)
 
-			page, err := p.Build(Request{CursorValues: tc.vals, Direction: Forward})
+			page, err := p.Build(PageArgs{CursorValues: tc.vals, Direction: Forward})
 			require.NoError(t, err)
 
 			assert.Equal(t, tc.wantCursor, page.Cursor)
 			assert.Equal(t, tc.wantArgs, page.Args)
 			assert.Equal(t, tc.wantOrderBy, page.OrderBy)
-			assert.Equal(t, 10, page.Limit)
 		})
 	}
 }
@@ -308,16 +305,15 @@ func TestBuild_MultiColumnForward_FirstPage(t *testing.T) {
 		{Name: "A", Dir: DirAsc, Nulls: NullsLast},
 		{Name: "B", Dir: DirDesc, Nulls: NullsFirst},
 		{Name: "id", Dir: DirAsc, Nulls: NullsFirst},
-	}, 5)
+	})
 	require.NoError(t, err)
 
-	page, err := p.Build(Request{Direction: Forward})
+	page, err := p.Build(PageArgs{Direction: Forward})
 	require.NoError(t, err)
 
 	assert.Equal(t, "", page.Cursor)
 	assert.Empty(t, page.Args)
 	assert.Equal(t, "A ASC NULLS LAST, B DESC NULLS FIRST, id ASC NULLS FIRST", page.OrderBy)
-	assert.Equal(t, 5, page.Limit)
 }
 
 func TestBuild_Backward(t *testing.T) {
@@ -440,10 +436,10 @@ func TestBuild_Backward(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := NewPaginator(tc.cols, 10)
+			p, err := NewPaginator(tc.cols)
 			require.NoError(t, err)
 
-			page, err := p.Build(Request{CursorValues: tc.vals, Direction: Backward})
+			page, err := p.Build(PageArgs{CursorValues: tc.vals, Direction: Backward})
 			require.NoError(t, err)
 
 			assert.Equal(t, tc.wantCursor, page.Cursor)
@@ -519,10 +515,10 @@ func TestBuild_ArgOffset(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := NewPaginator(tc.cols, 10)
+			p, err := NewPaginator(tc.cols)
 			require.NoError(t, err)
 
-			page, err := p.Build(Request{
+			page, err := p.Build(PageArgs{
 				CursorValues: tc.vals,
 				Direction:    Forward,
 				ArgOffset:    tc.offset,
@@ -576,10 +572,10 @@ func TestBuild_ExpressionColumns(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := NewPaginator([]Column{{Name: tc.colName, Dir: DirAsc, Nulls: NullsLast}}, 10)
-			require.NoError(t, err)
-
-			page, err := p.Build(Request{CursorValues: []any{tc.val}, Direction: Forward})
+			page, err := Build(
+				[]Column{{Name: tc.colName, Dir: DirAsc, Nulls: NullsLast}},
+				PageArgs{CursorValues: []any{tc.val}, Direction: Forward},
+			)
 			require.NoError(t, err)
 
 			assert.Equal(t, tc.wantCursor, page.Cursor)
@@ -595,21 +591,18 @@ func TestNewPaginator_Validation(t *testing.T) {
 	tests := []struct {
 		name    string
 		cols    []Column
-		limit   int
 		wantErr error
 	}{
-		{"empty cols", nil, 10, ErrEmptyColumns},
-		{"empty col name", []Column{{Name: "", Dir: DirAsc, Nulls: NullsLast}}, 10, ErrEmptyColumnName},
-		{"invalid dir", []Column{{Name: "a", Dir: "", Nulls: NullsLast}}, 10, ErrInvalidDir},
-		{"invalid nulls", []Column{{Name: "a", Dir: DirAsc, Nulls: ""}}, 10, ErrInvalidNulls},
-		{"zero limit", []Column{validCol}, 0, ErrNonPositiveLimit},
-		{"negative limit", []Column{validCol}, -1, ErrNonPositiveLimit},
-		{"valid", []Column{validCol}, 5, nil},
+		{"empty cols", nil, ErrEmptyColumns},
+		{"empty col name", []Column{{Name: "", Dir: DirAsc, Nulls: NullsLast}}, ErrEmptyColumnName},
+		{"invalid dir", []Column{{Name: "a", Dir: "", Nulls: NullsLast}}, ErrInvalidDir},
+		{"invalid nulls", []Column{{Name: "a", Dir: DirAsc, Nulls: ""}}, ErrInvalidNulls},
+		{"valid", []Column{validCol}, nil},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := NewPaginator(tc.cols, tc.limit)
+			_, err := NewPaginator(tc.cols)
 			if tc.wantErr != nil {
 				assert.ErrorIs(t, err, tc.wantErr)
 			} else {
@@ -622,17 +615,17 @@ func TestNewPaginator_Validation(t *testing.T) {
 func TestBuild_Validation(t *testing.T) {
 	p, err := NewPaginator([]Column{
 		{Name: "A", Dir: DirAsc, Nulls: NullsLast},
-	}, 5)
+	})
 	require.NoError(t, err)
 
 	tests := []struct {
 		name    string
-		req     Request
+		req     PageArgs
 		wantErr error
 	}{
-		{"invalid direction", Request{Direction: 0}, ErrInvalidPageDir},
-		{"negative offset", Request{Direction: Forward, ArgOffset: -1}, ErrNegativeOffset},
-		{"arity mismatch", Request{Direction: Forward, CursorValues: []any{"a", "b"}}, ErrArityMismatch},
+		{"invalid direction", PageArgs{Direction: 0}, ErrInvalidPageDir},
+		{"negative offset", PageArgs{Direction: Forward, ArgOffset: -1}, ErrNegativeOffset},
+		{"arity mismatch", PageArgs{Direction: Forward, CursorValues: []any{"a", "b"}}, ErrArityMismatch},
 	}
 
 	for _, tc := range tests {
