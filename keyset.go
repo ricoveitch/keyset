@@ -54,7 +54,7 @@ type Column struct {
 }
 
 type Placeholder interface {
-	// Next returns the next bind parameter placeholder. Called once for each PageArgs.CursorValues in order.
+	// Next returns the next bind parameter placeholder. Called once for each value in PageArgs.CursorValues in order.
 	Next() string
 }
 
@@ -74,6 +74,7 @@ func (p *PlaceholderPostgres) Next() string {
 }
 
 type Config struct {
+	// An ordered list of columns to sort by. Together they must uniquely identify a resulting row.
 	Columns     []Column
 	Placeholder Placeholder
 }
@@ -133,8 +134,8 @@ func validateColumns(cols []Column) error {
 	return nil
 }
 
-// Build is the one-shot equivalent of NewPaginator(cols).Build(r). Use this
-// when columns are derived per PageArgs (e.g. a client-driven sort param) and
+// Build is the one-shot equivalent of NewPaginator(config).Build(pa). Use this
+// when the config is derived per PageArgs (e.g. a client-driven sort param) and
 // there's no Paginator to reuse.
 func Build(c Config, pa PageArgs) (Page, error) {
 	p, err := NewPaginator(c)
@@ -145,7 +146,7 @@ func Build(c Config, pa PageArgs) (Page, error) {
 	return p.Build(pa)
 }
 
-// Build translates a PageArgs into a Page using the paginator's sort spec.
+// Build translates a PageArgs into a Page using the paginator's sort and placeholder spec.
 func (p *Paginator) Build(pa PageArgs) (Page, error) {
 	if pa.Direction != Forward && pa.Direction != Backward {
 		return Page{}, ErrInvalidPageDir
